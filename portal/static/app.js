@@ -109,11 +109,15 @@ function reportsPage() {const tabs=`<div class="tabs">${[[7,'최근 7일'],[30,'
 <div class="report-cards">${report.servers.map(saturationCard).join('')}</div>
 <section class="panel" style="margin-top:20px"><div class="section-head"><h2>리포트 해석 <small>운영 판단 기준</small></h2></div>${[['멀티 GPU',`${r.total}건 중 ${r.multi_gpu}건 · 평균 ${r.average_hours==null?'—':num(r.average_hours,1)+'시간'} · 총 ${num(r.reserved_gpu_hours,1)} GPU-h`],['보관 기간',`Prometheus ${report.retention_days}일 · 연동 이전 구간 미집계 · 수집률 낮은 GPU는 대표성 낮음`],['사용 목적',`학생 평가 아님 · 서버 증설·재배치 판단용${report.mode==='demo'?' · 데모 예시 값':''}`]].map(([k,v])=>`<div class="reservation-row"><span class="owner-pill">${k}</span><span class="row-note">${E(v)}</span></div>`).join('')}</section>
 <a class="button" href="${E(snapshot.links.grafana)}" target="_blank" rel="noopener">Grafana 장기 대시보드 ↗</a>`;}
+// 저장공간 사람별 색. 일반 시력 기준 모든 쌍 ΔE 20 이상으로 고른 6색이고, 7번째 사람부터는 회색으로 묶습니다.
+const PERSON_COLORS=['#5961df','#f2a600','#00a58a','#a16207','#db2777','#e879f9'],ADMIN_COLOR='#8a94a6',EXTRA_COLOR='#b4bcc8';
 function bytes(value) {if(value==null||!Number.isFinite(+value))return '—';const units=['B','KB','MB','GB','TB','PB'];let n=+value,i=0;while(n>=1024&&i<units.length-1){n/=1024;i++;}return `${n.toFixed(n>=100||i<2?0:1)} ${units[i]}`;}
 function storagePage() {
   if(!storage)return `<div class="panel empty">${E(storageError||'저장공간 정보를 불러오는 중…')}</div>`;
-  const palette=['#5961df','#8b63cc','#219780','#dc9843','#4a93c9','#c96a8f','#6f7b8c'];
   const all=storage.servers.flatMap(s=>s.disks||[]);
+  // 사람마다 한 색으로 고정합니다. 이름순으로 정해서 사용량이 바뀌어도 색은 그대로입니다.
+  const owners=[...new Set(all.flatMap(d=>(d.users||[]).filter(u=>u.bytes>0&&!u.admin).map(u=>u.display)))].sort((a,b)=>a.localeCompare(b,'ko'));
+  const colorOf=u=>u.admin?ADMIN_COLOR:PERSON_COLORS[owners.indexOf(u.display)]||EXTRA_COLOR;
   const shared=storage.shared||[];
   const every=[...all,...shared];
   const total=every.reduce((a,d)=>a+(d.total||0),0),used=every.reduce((a,d)=>a+(d.used||0),0);
@@ -131,12 +135,12 @@ function storagePage() {
     ${disks.map(disk=>{const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
       const people=(disk.users||[]).filter(u=>u.bytes>0&&!u.system);const sum=people.reduce((a,u)=>a+u.bytes,0);
       return `<div class="disk"><div class="disk-head"><strong>${E(disk.mount)}</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
-      <div class="stack">${people.map((u,i)=>`<i style="width:${total?u.bytes/total*100:0}%;background:${palette[i%palette.length]}" title="${E(u.display)} ${bytes(u.bytes)}"></i>`).join('')}<i class="rest" style="width:${total?Math.max(0,(used-sum))/total*100:0}%"></i></div>
-      ${people.length?`<div class="legend-rows">${people.map((u,i)=>`<span><i style="background:${palette[i%palette.length]}"></i>${E(u.display)}${u.claimed||u.admin?'':' <small>미연결</small>'}<b>${bytes(u.bytes)}</b></span>`).join('')}</div>`:'<p class="form-intro">사용자 폴더 없음</p>'}</div>`;}).join('')}</section>`;}).join('')+
+      <div class="stack">${people.map(u=>`<i style="width:${total?u.bytes/total*100:0}%;background:${colorOf(u)}" title="${E(u.display)} ${bytes(u.bytes)}"></i>`).join('')}<i class="rest" style="width:${total?Math.max(0,(used-sum))/total*100:0}%"></i></div>
+      ${people.length?`<div class="legend-rows">${people.map(u=>`<span><i style="background:${colorOf(u)}"></i>${E(u.display)}${u.claimed||u.admin?'':' <small>미연결</small>'}<b>${bytes(u.bytes)}</b></span>`).join('')}</div>`:'<p class="form-intro">사용자 폴더 없음</p>'}</div>`;}).join('')}</section>`;}).join('')+
     shared.map(disk=>{const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
     return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(disk.name)} <small>공유 저장소 · ${E(disk.mount)}</small></h2><span class="meta">${(disk.servers||[]).join(', ')}에서 연결</span></div>
     <div class="disk-head"><strong class="plain">전체 용량</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
-    <div class="stack"><i style="width:${pct}%;background:#5961df"></i></div>
+    <div class="stack"><i style="width:${pct}%;background:#7c8698"></i></div>
     ${notes(['네트워크 공유 · 폴더별 사용량 미측정'])}</section>`;}).join('');
 }
 function accountsPage() {
