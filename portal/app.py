@@ -120,6 +120,8 @@ def create_app(mode=None, db_path=None, mapping=None):
     user_map = {u.get('portal_username') or u.get('linux_username'): u for u in mapping.get('users',[]) if u.get('linux_username')}
     # 관리자 공용 계정은 사람이 아니므로 계정 연결 대상에서 뺍니다.
     admin_accounts = set(mapping.get('admin_accounts') or [])
+    # 로그인 계정과 이름이 다른 개인 폴더 (폴더 이름 → 로그인 계정).
+    folder_owners = mapping.get('folder_owners') or {}
 
     def session_user(request: Request):
         return store.resolve_session(request.cookies.get(SESSION_COOKIE)) if store else None
@@ -445,8 +447,14 @@ def create_app(mode=None, db_path=None, mapping=None):
                     entry['servers'].append(server['name'])
                     continue
                 # 사람 폴더만 남깁니다. 윈도우 잔여 폴더나 시스템 디렉터리는 목록에 넣지 않습니다.
-                disk['users'] = [row for row in disk['users']
-                                 if row['user'] != '(system)' and (not people or row['user'] in people)]
+                # 이름이 다른 개인 폴더는 주인의 로그인 계정으로 합쳐서 한 사람으로 보여줍니다.
+                owned = {}
+                for row in disk['users']:
+                    owner = folder_owners.get(row['user'], row['user'])
+                    if row['user'] == '(system)' or (people and owner not in people):
+                        continue
+                    owned.setdefault(owner, {'user': owner, 'bytes': 0})['bytes'] += row['bytes']
+                disk['users'] = sorted(owned.values(), key=lambda row: -row['bytes'])
                 for row in disk['users']:
                     row['display'] = display_name(row['user'],links)
                     row['claimed'] = row['user'] in links

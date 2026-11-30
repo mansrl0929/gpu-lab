@@ -433,3 +433,24 @@ def test_admin_accounts_are_hidden_from_linking_and_not_marked_unlinked(tmp_path
         rows=[row for s in c.get('/api/storage').json()['servers'] for d in s['disks'] for row in d['users']]
         assert all(row['admin'] for row in rows if row['user']=='student3')
         assert not any(row['admin'] for row in rows if row['user']!='student3')
+
+def test_storage_folder_owned_by_a_differently_named_account(tmp_path,monkeypatch):
+    import yaml
+    from pathlib import Path
+    monkeypatch.setenv('PORTAL_SIGNUP_CODE','LAB-CODE')
+    monkeypatch.setenv('PROMETHEUS_URL','http://prometheus:9090')
+    mapping=yaml.safe_load((Path(__file__).resolve().parent.parent/'config/resources.yml').read_text(encoding='utf-8'))
+    app=create_app('standalone',tmp_path/'portal.sqlite3',mapping)
+    disk={'mount':'/mnt/ssd2','total':1000,'used':200,'free':800,'kind':'local','source':'',
+          'users':[{'user':'boram','bytes':100},{'user':'marob','bytes':5},{'user':'other','bytes':7},{'user':'Windows','bytes':50}]}
+    async def storage():
+        return [{'id':'igdsl-aurora','name':'iGDSL-Aurora','disks':[dict(disk,users=[dict(u) for u in disk['users']])]},
+                {'id':'igdsl-polaris','name':'iGDSL-Polaris','disks':[]}]
+    async def accounts():
+        return {'igdsl-aurora':{'marob','other'}}
+    app.state.prom.storage,app.state.prom.accounts=storage,accounts
+    with TestClient(app) as c:
+        assert signup(c,username='boram',display_name='김보람').status_code==201
+        assert c.post('/api/linux-accounts',json={'server':'igdsl-aurora','linux_username':'marob'}).status_code==204
+        rows=c.get('/api/storage').json()['servers'][0]['disks'][0]['users']
+    assert [(r['user'],r['bytes'],r['display'],r['claimed']) for r in rows]==[('marob',105,'김보람',True),('other',7,'other',False)]
