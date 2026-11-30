@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import mimetypes
 import os
 import secrets
 import time
@@ -31,6 +32,8 @@ DEMO_VIEWER = {'id':'demo','username':'student1','display_name':'김민수','rol
 
 ROOT = Path(__file__).resolve().parent.parent
 logger = logging.getLogger('gpu-lab')
+# 슬림 컨테이너에는 woff2 형식 등록이 없어 글꼴이 octet-stream으로 나갑니다.
+mimetypes.add_type('font/woff2', '.woff2')
 
 class ReservationInput(BaseModel):
     title: str = Field(min_length=1, max_length=120)
