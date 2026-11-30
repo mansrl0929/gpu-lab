@@ -420,3 +420,16 @@ def test_prometheus_report_contract(monkeypatch):
     assert row['coverage_percent']==round(100*2400/(days*24*120),1)
     assert report['observed_user_hours']=={'student1':3.0}
     assert report['servers'][0]['cpu']['saturated_hours']==1 and report['servers'][0]['cpu']['peak_hour']==15
+
+def test_admin_accounts_are_hidden_from_linking_and_not_marked_unlinked(tmp_path):
+    import yaml
+    from pathlib import Path
+    mapping=yaml.safe_load((Path(__file__).resolve().parent.parent/'config/resources.yml').read_text(encoding='utf-8'))
+    mapping['admin_accounts']=['student3']
+    with TestClient(create_app('demo',tmp_path/'demo.sqlite3',mapping)) as c:
+        accounts=c.get('/api/linux-accounts').json()
+        names={a['linux_username'] for s in accounts['servers'] for a in s['accounts']}
+        assert 'student3' not in names and 'student1' in names
+        rows=[row for s in c.get('/api/storage').json()['servers'] for d in s['disks'] for row in d['users']]
+        assert all(row['admin'] for row in rows if row['user']=='student3')
+        assert not any(row['admin'] for row in rows if row['user']!='student3')

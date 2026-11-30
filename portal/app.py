@@ -115,6 +115,8 @@ def create_app(mode=None, db_path=None, mapping=None):
     cache_seconds = float(os.getenv('SNAPSHOT_CACHE_SECONDS','4'))
     secure_cookie = os.getenv('PORTAL_SECURE_COOKIES','').lower() in ('1','true','yes')
     user_map = {u.get('portal_username') or u.get('linux_username'): u for u in mapping.get('users',[]) if u.get('linux_username')}
+    # 관리자 공용 계정은 사람이 아니므로 계정 연결 대상에서 뺍니다.
+    admin_accounts = set(mapping.get('admin_accounts') or [])
 
     def session_user(request: Request):
         return store.resolve_session(request.cookies.get(SESSION_COOKIE)) if store else None
@@ -265,10 +267,10 @@ def create_app(mode=None, db_path=None, mapping=None):
                         metrics, servers = await prom.snapshot()
                     except Exception as exc:
                         logger.warning('Prometheus unavailable: %s',type(exc).__name__)
-                        errors.append('모니터링 연결이 끊겼습니다. 실제 사용 상태를 확인하세요.')
+                        errors.append('모니터링 연결 끊김 · 실제 사용 상태 직접 확인')
                         metrics, servers = {}, [{**s,'online':False,'cpu':None,'ram':None,'ram_total':None,'disk':None} for s in mapping['servers']]
                 else:
-                    notice = '모니터링(Prometheus)이 아직 연결되지 않았습니다. 예약과 일정은 정상 동작하며, GPU 실시간 상태는 연동 후 표시됩니다.'
+                    notice = '모니터링(Prometheus) 미연동 · 예약·일정은 정상 · GPU 실시간 상태는 연동 후 표시'
                     metrics, servers = {}, [{**s,'online':None,'cpu':None,'ram':None,'ram_total':None,'disk':None} for s in mapping['servers']]
             else:
                 start = timestamp.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=7)
@@ -280,7 +282,7 @@ def create_app(mode=None, db_path=None, mapping=None):
                     errors.append('예약 정보를 가져오지 못했습니다. 예약 여부를 확인할 수 없습니다.')
                 if isinstance(prom_result,Exception):
                     logger.warning('Prometheus unavailable: %s',type(prom_result).__name__)
-                    errors.append('모니터링 연결이 끊겼습니다. 실제 사용 상태를 확인하세요.')
+                    errors.append('모니터링 연결 끊김 · 실제 사용 상태 직접 확인')
                     metrics = {}
                     servers = [{**s,'online':False,'cpu':None,'ram':None,'ram_total':None,'disk':None} for s in mapping['servers']]
                 else:
@@ -311,7 +313,7 @@ def create_app(mode=None, db_path=None, mapping=None):
 
     def monitoring_required():
         if not monitoring:
-            raise HTTPException(503,'모니터링이 아직 연결되지 않았습니다. PROMETHEUS_URL을 설정하면 사용률과 리포트가 표시됩니다.')
+            raise HTTPException(503,'모니터링 미연동 · PROMETHEUS_URL 설정 후 사용률·리포트 표시')
 
     @app.get('/api/history')
     async def history(hours: int=24):
@@ -412,6 +414,7 @@ def create_app(mode=None, db_path=None, mapping=None):
                     for row in disk['users']:
                         row['display'] = display_name(row['user'],links)
                         row['claimed'] = row['user'] in links
+                        row['admin'] = row['user'] in admin_accounts
             return {'servers':servers,'mode':mode,
                     'shared':[{'mount':'/mnt/nas','name':'iGDSL-NAS','kind':'network',
                                'total':47*1024**4,'used':round(26.2*1024**4),'free':round(20.8*1024**4),
@@ -444,6 +447,7 @@ def create_app(mode=None, db_path=None, mapping=None):
                 for row in disk['users']:
                     row['display'] = display_name(row['user'],links)
                     row['claimed'] = row['user'] in links
+                    row['admin'] = row['user'] in admin_accounts
                 local.append(disk)
             server['disks'] = local
         return {'servers':servers,'shared':list(shared.values()),'mode':mode}
@@ -477,7 +481,7 @@ def create_app(mode=None, db_path=None, mapping=None):
         rows = []
         for server in mapping['servers']:
             accounts = []
-            for name in sorted(found.get(server['id'], ())):
+            for name in sorted(found.get(server['id'], set()) - admin_accounts):
                 link = links.get(name)
                 on_server = link and server['id'] in link['servers']
                 accounts.append({'linux_username': name,

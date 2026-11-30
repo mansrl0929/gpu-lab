@@ -29,20 +29,19 @@ def build_alerts(gpus, reservations, timestamp, errors=(), users=()):
         state, metric, reservation = gpu['state'], gpu.get('metrics') or {}, gpu.get('reservation')
         if state == 'CONFLICT':
             alerts.append({'level': 'danger', 'resource': gpu['id'], 'title': '사용 조정 필요',
-                           'message': '예약과 실제 사용이 겹칩니다. 사용자끼리 확인하세요. 시스템은 작업을 중단하지 않습니다.'})
+                           'message': '예약·실사용 겹침 · 사용자끼리 확인 필요 · 작업 강제 중단 없음'})
         elif state == 'BORROWED':
             started = reservation and timestamp - _parse(reservation['start'], timestamp.tzinfo) <= STARTING_SOON
             owner = (reservation or {}).get('owner_name') or (reservation or {}).get('owner_linux') or '예약자'
             alerts.append({'level': 'warning', 'resource': gpu['id'],
                            'title': '예약 시간에 다른 사용자 사용 중' if started else '대여 사용 중',
-                           'message': f'{owner}님의 예약 시간이지만 {", ".join(sorted(show(u) for u in _users(metric))) or "다른 사용자"}님이 사용 중입니다. '
-                                      '반납 시점을 함께 정하세요.'})
+                           'message': f'예약자 {owner} · 사용 중 {", ".join(sorted(show(u) for u in _users(metric))) or "다른 사용자"} · 반납 시점 협의'})
         elif state == 'OFFLINE':
             alerts.append({'level': 'warning', 'resource': gpu['id'], 'title': '오프라인',
-                           'message': '최근 GPU 메트릭이 없습니다. 서버 전원·네트워크·exporter를 확인하세요.'})
+                           'message': '최근 GPU 수치 없음 · 서버 전원·네트워크·수집기 확인 (드라이버 업데이트 후 미재부팅도 원인)'})
         elif state == 'UNKNOWN':
             alerts.append({'level': 'info', 'resource': gpu['id'], 'title': '확인 필요',
-                           'message': '예약 또는 실사용 정보를 확인할 수 없습니다. 사용 가능 여부를 직접 확인하세요.'})
+                           'message': '예약·실사용 정보 부족 · 쓰기 전 직접 확인'})
         if state == 'UNRESERVED_IN_USE' and not reservation:
             running = _users(metric)
             ended = [r for r in reservations if gpu['id'] in r['resources'] and running and r.get('owner_linux') in running
@@ -50,7 +49,6 @@ def build_alerts(gpus, reservations, timestamp, errors=(), users=()):
             if ended:
                 last = max(ended, key=lambda r: r['end'])
                 alerts.append({'level': 'warning', 'resource': gpu['id'], 'title': '예약 종료 후 사용 지속',
-                               'message': f'{last.get("owner_name") or last["owner_linux"]}님의 예약이 '
-                                          f'{_parse(last["end"], timestamp.tzinfo).strftime("%H:%M")}에 끝났지만 작업이 계속 실행 중입니다. '
-                                          '계속 사용한다면 예약을 연장하세요.'})
+                               'message': f'{last.get("owner_name") or last["owner_linux"]} 예약 '
+                                          f'{_parse(last["end"], timestamp.tzinfo).strftime("%H:%M")} 종료 · 작업 계속 실행 중 · 계속 쓰면 예약 연장'})
     return sorted(alerts, key=lambda a: LEVELS[a['level']])
