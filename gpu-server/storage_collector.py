@@ -36,7 +36,9 @@ def folder_bytes(path):
     but exits 1. A running job that writes and deletes files would then hide the whole folder,
     so the printed total is kept and only a missing total counts as a failure.
     """
-    result = subprocess.run(['du', '-sb', '--one-file-system', str(path)],
+    # -b(겉보기 크기)는 크기만 잡아 둔 sparse 파일을 전부 세어 디스크보다 커질 수 있어,
+    # 실제로 차지한 블록을 바이트로 셉니다.
+    result = subprocess.run(['du', '-s', '--block-size=1', '--one-file-system', str(path)],
                             capture_output=True, text=True, timeout=900)
     try:
         return int(result.stdout.strip().splitlines()[-1].split('\t', 1)[0])
