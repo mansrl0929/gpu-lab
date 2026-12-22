@@ -163,7 +163,8 @@ function foldRow(key,label,parts,max,children) {
 }
 function diskBlock(disk,serverId,colorOf) {
   const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
-  const people=(disk.users||[]).filter(u=>u.bytes>0).sort((a,b)=>b.bytes-a.bytes);
+  // 빈 폴더(4KB 등)는 목록에서 뺍니다.
+  const people=(disk.users||[]).filter(u=>u.bytes>=1024**2).sort((a,b)=>b.bytes-a.bytes);
   const parts=people.map(u=>({label:u.display,bytes:u.bytes,color:colorOf(u)}));
   let body;
   if(disk.system){
