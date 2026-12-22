@@ -132,42 +132,66 @@ function storagePage() {
     const disks=server.disks||[];
     if(!disks.length)return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(server.name)}</h2></div><div class="empty">측정된 디스크 없음 · 서버에서 setup_storage.sh 실행</div></section>`;
     return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(server.name)}</h2><span class="meta">${disks.length}개 디스크${server.measured_at?' · '+time(server.measured_at*1000)+' 측정':''}</span></div>
-    ${disks.map(disk=>{const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
-      const people=(disk.users||[]).filter(u=>u.bytes>0&&!u.system);const sum=people.reduce((a,u)=>a+u.bytes,0);
-      const free=total-used,folders=disk.folders||[];
-      return `<div class="disk"><div class="disk-head"><strong class="plain">${E(diskName(disk))} <small class="disk-path">${E(disk.mount)}</small></strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
-      <div class="stack">${people.map(u=>`<i style="width:${total?u.bytes/total*100:0}%;background:${colorOf(u)}" title="${E(u.display)} ${bytes(u.bytes)}"></i>`).join('')}<i class="rest${!people.length&&pct>=85?' hot':''}" style="width:${total?Math.max(0,(used-sum))/total*100:0}%"></i></div>
-      ${people.length?`<div class="legend-rows">${people.map(u=>`<span><i style="background:${colorOf(u)}"></i>${E(u.display)}${u.claimed||u.admin?'':' <small>미연결</small>'}<b>${bytes(u.bytes)}</b></span>`).join('')}</div>`
-        :disk.system?folderRows(folders)+notes([folders.length?'맨 위 폴더 기준':'폴더별 크기 미측정',
-            ...(folders.length&&used>folders.reduce((a,f)=>a+f.bytes,0)*1.02?[`파일·기타 ${bytes(used-folders.reduce((a,f)=>a+f.bytes,0))}`]:[]),
-            `남은 공간 ${bytes(free)}${pct>=90?' · 부족, 큰 파일은 데이터 SSD로':''}`])
-        :'<p class="form-intro">사용자 폴더 없음</p>'}</div>`;}).join('')}</section>`;}).join('')+
-    shared.map(sharedPanel).join('');
+    ${disks.map(disk=>diskBlock(disk,server.id,colorOf)).join('')}</section>`;}).join('')+
+    shared.map(disk=>sharedPanel(disk,colorOf)).join('');
 }
-// 디스크는 경로 대신 이름으로 부르고, 경로는 옆에 작게 둡니다.
+const RS_COLOR='#7c8698',OTHER_COLOR='#d5d9e2',TRASH_BG='repeating-linear-gradient(135deg,#c3c9d4 0 3px,#e6e9ef 3px 6px)';
+const folds=new Set();
+// 디스크는 경로 없이 이름으로만 부릅니다.
 function diskName(disk) {
   const ssd=/^\/mnt\/ssd(\d+)$/.exec(disk.mount||'');
-  if(disk.system)return disk.mount==='/'?'시스템 SSD':'시스템 SSD · 홈 폴더';
+  if(disk.system)return '시스템 SSD';
   if(ssd)return `데이터 SSD ${ssd[1]}`;
   return disk.mount;
 }
-function folderRows(list) {
-  const folders=(list||[]).filter(f=>f.bytes>0).sort((a,b)=>b.bytes-a.bytes),max=folders.length?folders[0].bytes:1;
-  return folders.length?`<div class="folder-rows">${folders.map(f=>`<div><span title="${E(f.name)}">${E(f.name)}</span><i><b style="width:${Math.max(.5,f.bytes/max*100)}%"></b></i><strong>${bytes(f.bytes)}</strong></div>`).join('')}</div>`:'';
+function usageHead(name,used,total) {const pct=total?used/total*100:0;
+  return `<div class="disk-head"><strong class="plain">${E(name)}</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>`;}
+// parts: [{label,bytes,color}] — 칸 너비는 디스크 전체 용량 기준, 나머지 사용량은 회색.
+function stackBar(parts,used,total) {
+  const shown=parts.filter(p=>p.bytes>0),sum=shown.reduce((a,p)=>a+p.bytes,0);
+  return `<div class="stack">${shown.map(p=>`<i style="width:${total?p.bytes/total*100:0}%;background:${p.color}" title="${E(p.label)} ${bytes(p.bytes)}"></i>`).join('')}${used>sum?`<i class="rest" style="width:${total?(used-sum)/total*100:0}%"></i>`:''}</div>`;
 }
-function sharedPanel(disk) {
+// 누르면 하위 목록이 펼쳐지는 줄. 10초마다 다시 그려도 펼친 상태는 유지합니다.
+function foldRow(key,label,parts,max,children) {
+  const total=parts.reduce((a,p)=>a+p.bytes,0);
+  const bar=`<i>${parts.filter(p=>p.bytes>0).map(p=>`<b style="width:${max?p.bytes/max*100:0}%;background:${p.color}"></b>`).join('')}</i>`;
+  const kids=(children||[]).filter(c=>c.bytes>0);
+  if(!kids.length)return `<div class="fold-row"><span>${E(label)}</span>${bar}<strong>${bytes(total)}</strong></div>`;
+  const top=Math.max(...kids.map(c=>c.bytes));
+  return `<details class="fold" data-fold="${E(key)}"${folds.has(key)?' open':''}><summary class="fold-row"><span>${E(label)}</span>${bar}<strong>${bytes(total)}</strong></summary>
+    <div class="fold-body">${kids.map(c=>`<div class="fold-row sub"><span title="${E(c.label)}"><i class="dot" style="background:${c.color}"></i>${E(c.label)}</span><i><b style="width:${Math.max(.5,c.bytes/top*100)}%;background:${c.color}"></b></i><strong>${bytes(c.bytes)}</strong></div>`).join('')}</div></details>`;
+}
+function diskBlock(disk,serverId,colorOf) {
   const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
-  const folders=disk.folders||[];
-  const measured=folders.reduce((a,f)=>a+f.bytes,0),at=disk.folders_at?kst(disk.folders_at):null;
+  const people=(disk.users||[]).filter(u=>u.bytes>0).sort((a,b)=>b.bytes-a.bytes);
+  const parts=people.map(u=>({label:u.display,bytes:u.bytes,color:colorOf(u)}));
+  let body;
+  if(disk.system){
+    // 시스템 SSD는 홈 폴더 한 줄만. 누르면 사람별 홈 폴더 크기가 펼쳐집니다.
+    const home=(disk.folders||[]).find(f=>f.name==='/home');
+    const row=parts.length?parts:home?[{label:'홈 폴더',bytes:home.bytes,color:RS_COLOR}]:[];
+    body=(row.length?`<div class="fold-rows">${foldRow('home:'+serverId,'홈 폴더',row,used,parts)}</div>`:'')+
+      (pct>=90?notes([`남은 공간 ${bytes(total-used)} · 부족, 큰 파일은 데이터 SSD로`]):'');
+  }else body=people.length?`<div class="legend-rows">${people.map(u=>`<span><i style="background:${colorOf(u)}"></i>${E(u.display)}${u.claimed||u.admin?'':' <small>미연결</small>'}<b>${bytes(u.bytes)}</b></span>`).join('')}</div>`:'<p class="form-intro">사용자 폴더 없음</p>';
+  return `<div class="disk">${usageHead(diskName(disk),used,total)}${stackBar(parts,used,total)}${body}</div>`;
+}
+// NAS: 전체 막대는 Lab_members(사람별 색) · RS_DATA · 휴지통으로 나누고, 목록은 두 폴더와 휴지통만.
+function sharedPanel(disk,colorOf) {
+  const used=disk.used||0,total=disk.total||0,folders=disk.folders||[];
+  const lab=folders.find(f=>f.name==='Lab_members'),rs=folders.find(f=>f.name==='RS_DATA');
+  const others=folders.filter(f=>f!==lab&&f!==rs).reduce((a,f)=>a+f.bytes,0);
+  const trash=folders.length?Math.max(0,used-folders.reduce((a,f)=>a+f.bytes,0)):0;
+  const members=(lab&&lab.children||[]).filter(c=>c.bytes>0).sort((a,b)=>b.bytes-a.bytes).map(c=>({label:c.name,bytes:c.bytes,color:colorOf({display:c.name})}));
+  const named=members.filter(m=>m.color!==EXTRA_COLOR),labRest=lab?Math.max(0,lab.bytes-named.reduce((a,m)=>a+m.bytes,0)):0;
+  const labParts=lab?[...named,{label:'Lab_members 기타',bytes:labRest,color:EXTRA_COLOR}]:[];
+  const rsParts=rs?[{label:'RS_DATA',bytes:rs.bytes,color:RS_COLOR}]:[];
+  const trashParts=[{label:'휴지통',bytes:trash,color:TRASH_BG}];
+  const rsKids=(rs&&rs.children||[]).filter(c=>c.bytes>0).sort((a,b)=>b.bytes-a.bytes).map(c=>({label:c.name,bytes:c.bytes,color:RS_COLOR}));
+  const max=Math.max(lab?lab.bytes:0,rs?rs.bytes:0,trash);
   const where=(disk.servers||[]).length?`${disk.servers.join(', ')}에서 연결`:'';
-  const items=[...(disk.disconnected||[]).map(name=>`<b class="warn">${E(name)} 연결 끊김</b> · 서버에서 재마운트 필요`),
-    ...(at?[`폴더별 크기 · ${at.m}/${at.d} ${String(at.h).padStart(2,'0')}:${String(at.min).padStart(2,'0')} 측정 · 매일 밤 갱신`]:['폴더별 사용량 미측정']),
-    ...(folders.length&&used>measured*1.01?[`휴지통 등 권한 밖 ${bytes(used-measured)}`]:[])];
   return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(disk.name)} <small>공유 저장소</small></h2><span class="meta">${E(where)}</span></div>
-    ${total?`<div class="disk-head"><strong class="plain">전체 용량</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
-    <div class="stack"><i style="width:${pct}%;background:#7c8698"></i></div>`:''}
-    ${folderRows(folders)}
-    ${notes(items)}</section>`;
+    ${total?usageHead('전체 용량',used,total)+stackBar([...labParts,...rsParts,{label:'기타 폴더',bytes:others,color:OTHER_COLOR},...trashParts],used,total):''}
+    ${folders.length?`<div class="fold-rows">${lab?foldRow('nas:lab','Lab_members',labParts,max,members):''}${rs?foldRow('nas:rs','RS_DATA',rsParts,max,rsKids):''}${trash?foldRow('nas:trash','휴지통',trashParts,max,[]):''}</div>`:''}</section>`;
 }
 function accountsPage() {
   const me=me_();
@@ -235,6 +259,7 @@ document.addEventListener('click',async event=>{const target=event.target.closes
     try{await api(`/api/members?username=${encodeURIComponent(name)}`,{method:'DELETE'});toast(`${name} 계정을 삭제했습니다.`);await loadAccounts();render();}
     catch(e){toast(e.message);target.disabled=false;}}
 });
+document.addEventListener('toggle',event=>{const d=event.target;if(d instanceof HTMLDetailsElement&&d.dataset.fold){if(d.open)folds.add(d.dataset.fold);else folds.delete(d.dataset.fold);}},true);
 document.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.target.matches('.reservation-row[data-reservation]')){event.preventDefault();showReservation(event.target.dataset.reservation);}});
 document.addEventListener('change',e=>{if(e.target.id==='server-filter'){serverFilter=e.target.value;$('#server-list').innerHTML=serverCards();}if(e.target.id==='state-filter'){stateFilter=e.target.value;$('#server-list').innerHTML=serverCards();}if(e.target.id==='calendar-date'&&e.target.value){selectedDate=e.target.value;render();}});
 document.addEventListener('input',e=>{if(e.target.id==='gpu-search'){query=e.target.value;$('#server-list').innerHTML=serverCards();}});

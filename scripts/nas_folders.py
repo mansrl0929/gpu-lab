@@ -20,13 +20,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def folder_bytes(path):
-    # 권한 없는 하위 폴더(#recycle 등)가 있어도 du는 합계를 출력하고 1로 끝나므로 합계를 씁니다.
-    result = subprocess.run(['du', '-sb', path], capture_output=True, text=True)
-    try:
-        return int(result.stdout.strip().splitlines()[-1].split('\t', 1)[0])
-    except (IndexError, ValueError):
-        return None
+def folder_tree(path):
+    """폴더 크기와 바로 아래 폴더들의 크기. 실제로 차지한 블록 기준입니다.
+
+    권한 없는 하위 폴더(#recycle 등)가 있어도 du는 합계를 출력하고 1로 끝나므로 출력된 값을 씁니다.
+    """
+    result = subprocess.run(['du', '--block-size=1', '--max-depth=1', path], capture_output=True, text=True)
+    total, children = None, []
+    for line in result.stdout.splitlines():
+        size, _, name = line.partition('\t')
+        if not size.isdigit():
+            continue
+        if name.rstrip('/') == path.rstrip('/'):
+            total = int(size)
+        else:
+            children.append({'name': os.path.basename(name), 'bytes': int(size)})
+    return total, sorted(children, key=lambda row: -row['bytes'])
 
 
 def mount_source(mount):
@@ -50,11 +59,12 @@ def main():
         raise SystemExit(f'{mount} 이(가) 마운트되어 있지 않습니다.')
     names = sorted(e.name for e in os.scandir(mount) if e.is_dir(follow_symlinks=False) and not e.name.startswith('.'))
     with ThreadPoolExecutor(args.jobs) as pool:
-        sizes = list(pool.map(folder_bytes, [str(mount/name) for name in names]))
+        trees = list(pool.map(folder_tree, [str(mount/name) for name in names]))
     usage = shutil.disk_usage(mount)
     data = {'mount': str(mount), 'source': source, 'server': args.server, 'measured_at': time.time(),
             'total': usage.total, 'used': usage.used, 'free': usage.free,
-            'folders': [{'name': n, 'bytes': s} for n, s in zip(names, sizes) if s is not None]}
+            'folders': [{'name': n, 'bytes': total, 'children': children}
+                        for n, (total, children) in zip(names, trees) if total is not None]}
     text = json.dumps(data, ensure_ascii=False)
     if args.no_copy:
         print(text)

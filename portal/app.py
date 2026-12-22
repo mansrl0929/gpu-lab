@@ -432,7 +432,9 @@ def create_app(mode=None, db_path=None, mapping=None):
                     'shared':[{'mount':'/mnt/nas','name':'iGDSL-NAS','kind':'network',
                                'total':47*1024**4,'used':round(26.2*1024**4),'free':round(20.8*1024**4),
                                'users':[],'servers':[s['name'] for s in mapping['servers']],'folders_at':now().timestamp(),
-                               'folders':[{'name':n,'bytes':round(t*1024**4)} for n,t in (('RS_DATA',18.4),('Lab_members',6.1),('참고자료',.9),('발표자료',.4))]}]}
+                               'folders':[{'name':'Lab_members','bytes':round(9.2*1024**4),'children':[{'name':n,'bytes':round(t*1024**4)} for n,t in (('student1',4.1),('student2',3.2),('student3',1.6),('공용',.3))]},
+                                          {'name':'RS_DATA','bytes':round(8.4*1024**4),'children':[{'name':n,'bytes':round(t*1024**4)} for n,t in (('Sentinel-2',3.9),('ERA5',2.6),('GOCI-II',1.9))]},
+                                          {'name':'참고자료','bytes':round(.4*1024**4)}]}]}
         monitoring_required()
         try:
             servers = await prom.storage()

@@ -82,8 +82,8 @@ def demo_storage(mapping):
                           'free': terabyte-used, 'users': users})
         system = 1024**4
         disks.insert(0, {'mount': '/', 'total': system, 'used': round(system*(.62+.3*index)), 'free': round(system*(.38-.3*index)),
-                         'users': [], 'system': True,
-                         'folders': [{'name': n, 'bytes': round(system*f)} for n, f in (('/home', .38), ('/var', .11), ('/usr', .05), ('/opt', .02))]})
+                         'users': [{'user': u, 'bytes': round(system*f)} for u, f in (('student1', .21), ('student2', .12), ('student3', .05))],
+                         'system': True})
         servers.append({**server, 'disks': disks, 'measured_at': now().timestamp(), 'collector_ok': True})
     return servers
 
