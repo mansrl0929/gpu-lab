@@ -20,7 +20,6 @@ from .accounts import LoginThrottle, SESSION_DAYS, normalize_username, validate_
 from .alerts import build_alerts
 from .demo import DEMO_MEMBERS, DEMO_SAMPLES, KST, demo_history, demo_metrics, demo_report, demo_storage, now
 from .integrations import LibreBooking, Prometheus
-from .news import MAX_IMAGE_BYTES, allowed_image, collect as collect_news, shrink
 from .reports import merge_user_hours, summarize_reservations
 from .state import classify
 from .store import Store
@@ -184,7 +183,7 @@ def create_app(mode=None, db_path=None, mapping=None):
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['Referrer-Policy'] = 'same-origin'
         response.headers['Content-Security-Policy'] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
-        if path.startswith('/api/') and not path.startswith('/api/news/image'):
+        if path.startswith('/api/'):
             response.headers['Cache-Control'] = 'no-store'
         elif path == '/' or path.startswith('/static/'):
             # 브라우저가 옛 화면을 계속 쓰지 않도록 매번 확인하게 합니다 (ETag로 내용이 같으면 재전송 없음).
@@ -401,7 +400,7 @@ def create_app(mode=None, db_path=None, mapping=None):
                 'gpus':report['gpus'],'servers':report['servers'],'reservations':summary,
                 'users':merge_user_hours(summary['by_user'],observed,people)}
 
-    # --- storage, accounts, news ---------------------------------------------
+    # --- storage, accounts ---------------------------------------------------
 
     def share_name(disk):
         """//10.174.52.133/iGDSL_Shared 같은 주소에서 공유 이름만 꺼냅니다."""
@@ -460,6 +459,12 @@ def create_app(mode=None, db_path=None, mapping=None):
                     entry = shared.setdefault(disk['mount'], {**disk, 'servers': [],
                                                               'name': (names.get(disk['mount']) or {}).get('name') or share_name(disk)})
                     entry['servers'].append(server['name'])
+                    continue
+                if disk.get('system') and disk['mount'] == '/':
+                    # 시스템 디스크는 사람이 아니라 맨 위 폴더(/home, /var …)별로 보여줍니다.
+                    disk['folders'] = [{'name': '/'+row['user'], 'bytes': row['bytes']} for row in disk['users']]
+                    disk['users'] = []
+                    local.append(disk)
                     continue
                 # 사람 폴더만 남깁니다. 윈도우 잔여 폴더나 시스템 디렉터리는 목록에 넣지 않습니다.
                 # 이름이 다른 개인 폴더는 주인의 로그인 계정으로 합쳐서 한 사람으로 보여줍니다.
@@ -559,41 +564,6 @@ def create_app(mode=None, db_path=None, mapping=None):
             store.release_account(server,linux_username,user)
         except (LookupError,PermissionError) as exc:
             raise HTTPException(403 if isinstance(exc,PermissionError) else 404,str(exc)) from exc
-
-    @app.get('/api/news')
-    async def news():
-        try:
-            return await collect_news()
-        except Exception as exc:
-            logger.warning('News unavailable: %s',type(exc).__name__)
-            raise HTTPException(503,'뉴스를 가져오지 못했습니다. 인터넷 연결을 확인하세요.') from exc
-
-    thumbnails = {}
-
-    @app.get('/api/news/image')
-    async def news_image(u: str):
-        # 외부 이미지를 포털이 대신 받아 줄여서 보냅니다. 브라우저는 뉴스 CDN에 직접 접속하지 않습니다.
-        if u in thumbnails:
-            body, kind = thumbnails[u]
-            return Response(body,media_type=kind,headers={'Cache-Control':'public, max-age=86400'})
-        if not allowed_image(u):
-            logger.warning('Blocked image host: %s',urlparse(u).hostname)
-            raise HTTPException(400,'허용되지 않은 이미지 주소입니다.')
-        try:
-            async with httpx.AsyncClient(timeout=12,follow_redirects=True) as client:
-                upstream = await client.get(u,headers={'User-Agent':'Mozilla/5.0 (compatible; gpu-lab-portal/1.0)'})
-            upstream.raise_for_status()
-        except Exception as exc:
-            logger.warning('Image fetch failed (%s): %s',type(exc).__name__,u[:80])
-            raise HTTPException(502,'이미지를 가져오지 못했습니다.') from exc
-        kind = upstream.headers.get('content-type','image/jpeg').split(';')[0]
-        if not kind.startswith('image/') or len(upstream.content) > MAX_IMAGE_BYTES:
-            raise HTTPException(415,'이미지가 아니거나 너무 큽니다.')
-        body, kind = shrink(upstream.content,kind)
-        if len(thumbnails) > 400:
-            thumbnails.clear()
-        thumbnails[u] = (body,kind)
-        return Response(body,media_type=kind,headers={'Cache-Control':'public, max-age=86400'})
 
     # --- reservations -------------------------------------------------------
 

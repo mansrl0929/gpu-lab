@@ -509,7 +509,8 @@ def test_storage_shows_nas_disconnected_and_folder_snapshot(tmp_path,monkeypatch
     app=create_app('standalone',tmp_path/'portal.sqlite3',mapping)
     async def storage():
         # Polaris lost its NAS mount: /mnt/nas is now a plain folder on its own disk.
-        return [{'id':'igdsl-aurora','name':'iGDSL-Aurora','disks':[]},
+        return [{'id':'igdsl-aurora','name':'iGDSL-Aurora','disks':[{'mount':'/','total':1000,'used':600,'free':400,'kind':'local',
+                    'source':'/dev/root','system':True,'users':[{'user':'home','bytes':300},{'user':'var','bytes':50}]}]},
                 {'id':'igdsl-polaris','name':'iGDSL-Polaris','disks':[
                     {'mount':'/mnt/nas','total':4000,'used':2500,'free':1500,'kind':'local','source':'/dev/nvme1n1p2','users':[]}]}]
     async def accounts():
@@ -519,6 +520,9 @@ def test_storage_shows_nas_disconnected_and_folder_snapshot(tmp_path,monkeypatch
         assert signup(c).status_code==201
         body=c.get('/api/storage').json()
     assert body['servers'][1]['disks']==[]
+    # The system disk lists top-level folders, not people (home/var are not accounts).
+    [system]=body['servers'][0]['disks']
+    assert system['users']==[] and system['folders']==[{'name':'/home','bytes':300},{'name':'/var','bytes':50}]
     [nas]=body['shared']
     assert nas['name']=='iGDSL-NAS' and nas['disconnected']==['iGDSL-Polaris']
     assert (nas['total'],nas['used'],nas['servers'])==(50,40,['iGDSL-Aurora'])

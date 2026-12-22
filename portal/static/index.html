@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="ko">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f6f7f9"><title>iGDSL · GPU 예약</title><link rel="icon" type="image/png" href="/static/icon.png"><link rel="preload" href="/static/fonts/Paperlogy-4Regular.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f6f7f9"><title>iGDSL · GPU 예약</title><link rel="icon" type="image/png" sizes="64x64" href="/static/favicon.png"><link rel="apple-touch-icon" href="/static/apple-touch-icon.png"><link rel="preload" href="/static/fonts/Paperlogy-4Regular.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
 <body>
 <div id="auth-screen" hidden>
   <div class="auth-card">
@@ -27,7 +27,6 @@
 </div>
 <aside class="sidebar">
   <a class="brand" href="#overview"><img class="brand-logo" src="/static/logo.png" alt="iGDSL — Intelligent Geospatial Data Science Lab"></a>
-  <div class="workspace"><span class="workspace-icon">i</span><div>iGDSL 워크스페이스<small>Intelligent Geospatial Data Science Lab</small></div><span class="chevron">⌄</span></div>
   <div class="nav-caption">WORKSPACE</div>
   <nav aria-label="주 메뉴">
     <a href="#overview" data-page="overview"><span>▦</span>대시보드</a>
@@ -39,8 +38,6 @@
   </nav>
   <div class="nav-caption second">LAB GUIDE</div>
   <nav aria-label="도움말"><a href="#remote" data-page="remote"><span>⌨</span>원격 접속 안내</a><a href="#accounts" data-page="accounts"><span>⚯</span>계정 연결</a><a href="#guide" data-page="guide"><span>ⓘ</span>이용 가이드</a></nav>
-  <div class="nav-caption second">NEWS</div>
-  <nav aria-label="연구 뉴스"><a href="#news" data-page="news"><span>▤</span>연구 뉴스</a></nav>
   <div class="sidebar-bottom"><div class="profile"><span class="avatar" id="profile-avatar">·</span><div id="profile-name">불러오는 중<small>&nbsp;</small></div><button class="icon-button" id="logout-button" aria-label="로그아웃" title="로그아웃" hidden>⏻</button><span class="profile-dot"></span></div></div>
 </aside>
 <div class="shell">

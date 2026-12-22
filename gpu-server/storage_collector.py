@@ -86,8 +86,12 @@ def collect(paths):
             continue
         # 폴더마다 이름 그대로 내보냅니다. 누구 폴더인지는 포털이 계정 목록과
         # folder_owners(예: boram → marob)로 정하고, 윈도우 잔여 폴더는 포털에서 빠집니다.
+        device = os.stat(mount).st_dev
         for entry in sorted(os.scandir(mount), key=lambda e: e.name):
             if not entry.is_dir(follow_symlinks=False) or entry.name in SKIP:
+                continue
+            # / 를 잴 때 /proc, /sys, /boot 같은 다른 파일시스템은 이 디스크가 아니므로 뺍니다.
+            if os.stat(entry.path, follow_symlinks=False).st_dev != device:
                 continue
             size = folder_bytes(entry.path)
             if size is not None:

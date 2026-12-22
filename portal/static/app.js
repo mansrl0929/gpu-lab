@@ -5,13 +5,13 @@ const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'
 const E = escapeHTML;
 const states = {FREE:'사용 가능',RESERVED_IDLE:'예약 · 대여 가능',RESERVED_IN_USE:'예약 · 사용 중',UNRESERVED_IN_USE:'예약 없이 사용 중',BORROWED:'다른 사용자 대여 중',CONFLICT:'사용 조정 필요',OFFLINE:'오프라인',UNKNOWN:'확인 필요'};
 const stateHelp = {FREE:'예약 없음 · 프로세스·VRAM·최근 10분 사용률 모두 유휴',RESERVED_IDLE:'예약자 우선 · 임시 사용 시 요청 오면 바로 반납',RESERVED_IN_USE:'예약자 = 실사용자',UNRESERVED_IN_USE:'예약 없이 작업 실행 중 · 쓰기 전 실사용자 확인',BORROWED:'예약자 아닌 사용자가 작업 중 · 예약자와 조율',CONFLICT:'예약 중복 또는 예약자·다른 사용자 프로세스 겹침 · 조정 필요',OFFLINE:'최근 GPU 수치 없음 · 서버·수집기·네트워크 확인',UNKNOWN:'예약·사용 정보 부족 · 쓰기 전 직접 확인'};
-const titles = {overview:['연구 자원 현황','대시보드'],reservations:['예약 시간','예약 캘린더'],monitoring:['사용량 추이','사용량 모니터링'],storage:['저장공간','저장공간'],reports:['운영 리포트','운영 리포트'],mine:['내 예약','내 예약'],remote:['원격 접속','원격 접속'],accounts:['계정 연결','계정 연결'],guide:['이용 가이드','이용 가이드'],news:['연구 뉴스','연구 뉴스']};
+const titles = {overview:['연구 자원 현황','대시보드'],reservations:['예약 시간','예약 캘린더'],monitoring:['사용량 추이','사용량 모니터링'],storage:['저장공간','저장공간'],reports:['운영 리포트','운영 리포트'],mine:['내 예약','내 예약'],remote:['원격 접속','원격 접속'],accounts:['계정 연결','계정 연결'],guide:['이용 가이드','이용 가이드']};
 let snapshot = null, history = null, historyError = '', page = 'overview', serverFilter='all', stateFilter='all', query='', period=24, refreshBusy=false;
 let selectedDate = kstDate(new Date()), historyKey=0;
 let statistics=null, statisticsError='';
 let report=null, reportError='', reportDays=7, reportKey=0;
 let session=null, authTab='login';
-let storage=null, storageError='', accounts=null, accountsError='', news=null, newsError='', newsOpen=null, newsRegion='world';
+let storage=null, storageError='', accounts=null, accountsError='';
 const NO_MONITORING='모니터링(Prometheus) 연결 후 표시';
 const REFRESH_MS=10000, TREND_MS=60000, REFRESH_LABEL=`${REFRESH_MS/1000}초마다`;
 function kstDate(d) {return new Date(d.getTime()+9*3600000).toISOString().slice(0,10);}
@@ -134,17 +134,30 @@ function storagePage() {
     return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(server.name)}</h2><span class="meta">${disks.length}개 디스크${server.measured_at?' · '+time(server.measured_at*1000)+' 측정':''}</span></div>
     ${disks.map(disk=>{const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
       const people=(disk.users||[]).filter(u=>u.bytes>0&&!u.system);const sum=people.reduce((a,u)=>a+u.bytes,0);
-      const free=total-used;
-      return `<div class="disk"><div class="disk-head"><strong>${E(disk.mount)}${disk.system?' <small class="disk-tag">시스템</small>':''}</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
+      const free=total-used,folders=disk.folders||[];
+      return `<div class="disk"><div class="disk-head"><strong class="plain">${E(diskName(disk))} <small class="disk-path">${E(disk.mount)}</small></strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
       <div class="stack">${people.map(u=>`<i style="width:${total?u.bytes/total*100:0}%;background:${colorOf(u)}" title="${E(u.display)} ${bytes(u.bytes)}"></i>`).join('')}<i class="rest${!people.length&&pct>=85?' hot':''}" style="width:${total?Math.max(0,(used-sum))/total*100:0}%"></i></div>
       ${people.length?`<div class="legend-rows">${people.map(u=>`<span><i style="background:${colorOf(u)}"></i>${E(u.display)}${u.claimed||u.admin?'':' <small>미연결</small>'}<b>${bytes(u.bytes)}</b></span>`).join('')}</div>`
-        :disk.system?notes([`OS·프로그램·홈 폴더 · 사람별 미측정`,`남은 공간 ${bytes(free)}${pct>=90?' · 부족, 큰 파일은 데이터 디스크로':''}`])
+        :disk.system?folderRows(folders)+notes([folders.length?'맨 위 폴더 기준':'폴더별 크기 미측정',
+            ...(folders.length&&used>folders.reduce((a,f)=>a+f.bytes,0)*1.02?[`파일·기타 ${bytes(used-folders.reduce((a,f)=>a+f.bytes,0))}`]:[]),
+            `남은 공간 ${bytes(free)}${pct>=90?' · 부족, 큰 파일은 데이터 SSD로':''}`])
         :'<p class="form-intro">사용자 폴더 없음</p>'}</div>`;}).join('')}</section>`;}).join('')+
     shared.map(sharedPanel).join('');
 }
+// 디스크는 경로 대신 이름으로 부르고, 경로는 옆에 작게 둡니다.
+function diskName(disk) {
+  const ssd=/^\/mnt\/ssd(\d+)$/.exec(disk.mount||'');
+  if(disk.system)return disk.mount==='/'?'시스템 SSD':'시스템 SSD · 홈 폴더';
+  if(ssd)return `데이터 SSD ${ssd[1]}`;
+  return disk.mount;
+}
+function folderRows(list) {
+  const folders=(list||[]).filter(f=>f.bytes>0).sort((a,b)=>b.bytes-a.bytes),max=folders.length?folders[0].bytes:1;
+  return folders.length?`<div class="folder-rows">${folders.map(f=>`<div><span title="${E(f.name)}">${E(f.name)}</span><i><b style="width:${Math.max(.5,f.bytes/max*100)}%"></b></i><strong>${bytes(f.bytes)}</strong></div>`).join('')}</div>`:'';
+}
 function sharedPanel(disk) {
   const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
-  const folders=(disk.folders||[]).filter(f=>f.bytes>0).sort((a,b)=>b.bytes-a.bytes),max=folders.length?folders[0].bytes:1;
+  const folders=disk.folders||[];
   const measured=folders.reduce((a,f)=>a+f.bytes,0),at=disk.folders_at?kst(disk.folders_at):null;
   const where=(disk.servers||[]).length?`${disk.servers.join(', ')}에서 연결`:'';
   const items=[...(disk.disconnected||[]).map(name=>`<b class="warn">${E(name)} 연결 끊김</b> · 서버에서 재마운트 필요`),
@@ -153,7 +166,7 @@ function sharedPanel(disk) {
   return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(disk.name)} <small>공유 저장소</small></h2><span class="meta">${E(where)}</span></div>
     ${total?`<div class="disk-head"><strong class="plain">전체 용량</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
     <div class="stack"><i style="width:${pct}%;background:#7c8698"></i></div>`:''}
-    ${folders.length?`<div class="folder-rows">${folders.map(f=>`<div><span title="${E(f.name)}">${E(f.name)}</span><i><b style="width:${Math.max(.5,f.bytes/max*100)}%"></b></i><strong>${bytes(f.bytes)}</strong></div>`).join('')}</div>`:''}
+    ${folderRows(folders)}
     ${notes(items)}</section>`;
 }
 function accountsPage() {
@@ -166,24 +179,6 @@ function accountsPage() {
   </section>
   <section class="panel" style="margin-top:20px"><div class="section-head"><h2>연구실 구성원 <small>${members.length}명 가입</small></h2></div>
   ${members.length?`<div class="table-scroll"><table><thead><tr><th>이름</th><th>포털 아이디</th><th>연결된 서버 계정</th>${accounts&&accounts.can_manage?'<th></th>':''}</tr></thead><tbody>${members.map(m=>`<tr><td><strong>${E(m.display_name)}</strong>${m.role==='admin'?' <span class="owner-pill">관리자</span>':''}</td><td><code>${E(m.username)}</code></td><td>${m.linux.length?m.linux.map(E).join(', '):'<span style="color:#a6afbf">연결 안 함</span>'}</td>${accounts&&accounts.can_manage?`<td>${m.username===me_()?.username?'':`<button class="button danger-button" data-remove-member="${E(m.username)}">삭제</button>`}</td>`:''}</tr>`).join('')}</tbody></table></div>`:'<div class="empty">구성원 정보를 불러오는 중…</div>'}</section>`;
-}
-function newsCard(item,ci,ii) {return `<button class="news-card" data-news="${ci}|${ii}">${item.image?`<img loading="lazy" src="/api/news/image?u=${encodeURIComponent(item.image)}" alt="">`:'<span class="news-thumb">📰</span>'}<strong>${E(item.title)}</strong><small>${E(item.source)}</small></button>`;}
-function newsRegion_() {return (news&&news.regions.find(r=>r.id===newsRegion))||(news&&news.regions[0]);}
-function newsPage() {
-  if(!news)return `<div class="panel empty">${E(newsError||'뉴스를 불러오는 중…')}</div>`;
-  const region=newsRegion_();
-  return `<div class="section-head"><h2>최신 소식</h2><div class="tabs">${news.regions.map(r=>`<button data-news-region="${E(r.id)}" class="${r.id===region.id?'selected':''}">${E(r.name)}</button>`).join('')}</div></div>`+
-  region.categories.map((c,ci)=>`<section class="panel news-row" style="margin-bottom:20px"><div class="section-head"><h2>${E(c.name)} <small>${E(c.note)}</small></h2><span class="meta">${c.items.length}건 · 좌우로 넘기기</span></div><div class="news-track" data-track>${c.items.map((item,ii)=>newsCard(item,ci,ii)).join('')||'<div class="empty">기사 없음</div>'}</div></section>`).join('');
-}
-function showNews(ci,ii) {
-  const category=(newsRegion_()||{categories:[]}).categories[ci];if(!category)return;const item=category.items[ii];if(!item)return;
-  newsOpen={ci,ii};
-  $('#detail-content').innerHTML=`<div class="dialog-head"><h2 id="detail-title">${E(category.name)}</h2>${closeButton()}</div>
-  <article class="news-view">${item.image?`<img src="/api/news/image?u=${encodeURIComponent(item.image)}" alt="">`:''}
-  <h3>${E(item.title)}</h3><p class="news-meta">${E(item.source)}${item.published?' · '+E(item.published):''}</p>
-  <p class="news-body">${E(item.summary||'요약 없음')}</p></article>
-  <div class="dialog-actions news-actions"><button class="button" data-news-step="-1" ${ii===0?'disabled':''}>← 이전</button><span class="news-count">${ii+1} / ${category.items.length}</span><button class="button" data-news-step="1" ${ii===category.items.length-1?'disabled':''}>다음 →</button><a class="button primary" href="${E(item.link)}" target="_blank" rel="noopener">원문 열기 ↗</a></div>`;
-  if(!$('#detail-dialog').open)$('#detail-dialog').showModal();
 }
 function guidePage() {const rules=[['01','예약은 우선권',['해당 시간에 GPU를 먼저 쓰는 약속','Linux·CUDA 접근 차단 없음','예약 끝나도 프로세스 강제 종료 없음']],['02','비어 있으면 함께 사용',['예약된 GPU도 프로세스 없고 VRAM·사용률 낮으면 임시 사용 가능','예약자가 요청하면 바로 비우기']],['03','실험 계획 공유',['프로젝트·작업 유형·예상 CPU/RAM 기록','48시간 초과 시 장기 사용 사유 필수','CPU·RAM 입력은 참고용']],['04','계획 바뀌면 예약도 변경',['일찍 끝나면 예약 축소·취소','여러 GPU는 한 예약에서 함께 선택']],['05','사용 중인 사람과 먼저 대화',['예약자 ≠ 실사용자일 수 있음','대여 중·조정 필요 상태는 당사자끼리 확인','시스템은 작업을 중단하지 않음']],['06','확인 안 된 상태는 확인부터',['오프라인·확인 필요 ≠ 사용 가능','수집기·네트워크·예약 연결 먼저 확인']]];return `<div class="guide-grid">${rules.map(([n,title,items])=>`<section class="guide-card"><span class="number">${n} / LAB ETIQUETTE</span><h3>${title}</h3>${notes(items)}</section>`).join('')}</div><section class="panel" style="margin-top:20px"><div class="section-head"><h2>상태 표시 알아보기</h2></div>${Object.entries(states).map(([k])=>`<div class="reservation-row">${badge(k)}<span class="row-note">${stateHelp[k]}</span></div>`).join('')}</section>`;}
 const BACKSLASH = String.fromCharCode(92);
@@ -212,16 +207,15 @@ function render() {if(!snapshot)return;page=(location.hash.slice(1)||'overview')
   else if(snapshot.notice)banner.innerHTML=`<span>◈</span><div><strong>모니터링 미연동</strong><span> ${E(snapshot.notice)}</span></div><a href="#remote">접속 안내 ↗</a>`;
   banner.hidden=snapshot.mode!=='demo'&&!snapshot.notice;
   const user=me();
-  $('#profile-name').innerHTML=user?`${E(user.display_name)}<small>${E(user.username)}${user.role==='admin'?' · 관리자':''}</small>`:'연구실 포털<small>예약 관리는 LibreBooking</small>';
+  $('#profile-name').innerHTML=user?`${E(user.display_name)}<small>${E(user.username)}</small>`:'연구실 포털<small>예약 관리는 LibreBooking</small>';
   $('#profile-avatar').textContent=user?(user.display_name||user.username).trim().charAt(0):'·';
   $('#logout-button').hidden=!(session&&session.requires_login&&user);
-  $('#new-reservation').hidden=!['overview','reservations'].includes(page);const views={overview,reservations:calendarPage,mine:minePage,monitoring:monitoringPage,storage:storagePage,reports:reportsPage,guide:guidePage,remote:remotePage,accounts:accountsPage,news:newsPage};$('#content').innerHTML=views[page]();setText('#refresh-status',`${time(snapshot.updated_at)} 업데이트 · ${REFRESH_LABEL} 자동 갱신`);const alerts=snapshot.alerts||[];$('#alert-dot').hidden=!alerts.length;$('#alert-dot').className=alerts.some(a=>a.level==='danger')?'danger':'';$('#notification-button').setAttribute('aria-label',alerts.length?`상태 알림 ${alerts.length}건 보기`:'상태 알림 보기');}
+  $('#new-reservation').hidden=!['overview','reservations'].includes(page);const views={overview,reservations:calendarPage,mine:minePage,monitoring:monitoringPage,storage:storagePage,reports:reportsPage,guide:guidePage,remote:remotePage,accounts:accountsPage};$('#content').innerHTML=views[page]();setText('#refresh-status',`${time(snapshot.updated_at)} 업데이트 · ${REFRESH_LABEL} 자동 갱신`);const alerts=snapshot.alerts||[];$('#alert-dot').hidden=!alerts.length;$('#alert-dot').className=alerts.some(a=>a.level==='danger')?'danger':'';$('#notification-button').setAttribute('aria-label',alerts.length?`상태 알림 ${alerts.length}건 보기`:'상태 알림 보기');}
 async function loadHistory(){if(snapshot&&snapshot.monitoring===false){history=null;statistics=null;historyError=statisticsError=NO_MONITORING;if(page==='overview'&&$('#trend-panel'))$('#trend-panel').innerHTML=trendPanel();if(page==='monitoring')render();return;}const key=++historyKey;const results=await Promise.allSettled([api(`/api/history?hours=${period}`),api(`/api/statistics?hours=${period}`)]);if(key!==historyKey)return;history=results[0].status==='fulfilled'?results[0].value:null;historyError=results[0].status==='rejected'?results[0].reason.message:'';statistics=results[1].status==='fulfilled'?results[1].value:null;statisticsError=results[1].status==='rejected'?results[1].reason.message:'';if(page==='overview'&&$('#trend-panel'))$('#trend-panel').innerHTML=trendPanel();if(page==='monitoring')render();}
 async function loadStorage(){if(snapshot&&snapshot.monitoring===false){storage=null;storageError=NO_MONITORING;if(page==='storage')render();return;}try{storage=await api('/api/storage');storageError='';}catch(e){storage=null;storageError=e.message;}if(page==='storage')render();}
 async function loadAccounts(){try{const [list,members]=await Promise.all([api('/api/linux-accounts'),api('/api/members')]);accounts={...list,can_manage:!!members.can_manage,members:(members.members||[]).map(m=>({...m,linux:[]}))};
   const claimed={};list.servers.forEach(sv=>sv.accounts.forEach(a=>{if(a.claimed_by)(claimed[a.claimed_by]=claimed[a.claimed_by]||[]).push(a.linux_username);}));
   accounts.members.forEach(m=>{m.linux=[...new Set(claimed[m.display_name]||[])];});accountsError='';}catch(e){accounts=null;accountsError=e.message;}if(page==='accounts')render();}
-async function loadNews(){try{news=await api('/api/news');newsError='';}catch(e){news=null;newsError=e.message;}if(page==='news')render();}
 async function loadReport(){if(snapshot&&snapshot.monitoring===false){report=null;reportError=NO_MONITORING;if(page==='reports')render();return;}const key=++reportKey;try{const data=await api(`/api/reports?days=${reportDays}`);if(key!==reportKey)return;report=data;reportError='';}catch(e){if(key!==reportKey)return;report=null;reportError=e.message;}if(page==='reports')render();}
 async function refresh(initial=false){if(refreshBusy)return;refreshBusy=true;try{snapshot=await api('/api/snapshot');$('#connection-error').hidden=!snapshot.errors.length;$('#connection-error').textContent=snapshot.errors.join(' ');const busy=$('#reservation-dialog').open||$('#detail-dialog').open||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName);if(initial||!busy)render();if(initial){await loadHistory();loadForPage();}}catch(e){if(e.status===401){signedOut();return;}$('#connection-error').hidden=false;$('#connection-error').textContent=`연결 실패: ${e.message} ${snapshot?'아래는 마지막으로 수신한 정보입니다.':'서버 실행 상태를 확인하세요.'}`;if(!snapshot)$('#content').innerHTML='<div class="panel empty">데이터를 불러오지 못했습니다. 연결 복구 후 자동으로 다시 시도합니다.</div>';}finally{refreshBusy=false;}}
 function openForm(id=null,resource=null){if(!snapshot)return;if(snapshot.mode==='live'){window.open(snapshot.links.booking,'_blank','noopener');return;}const form=$('#reservation-form');form.reset();form.elements.id.value=id||'';const r=id?snapshot.reservations.find(r=>r.id===id):null;$('#dialog-title').textContent=r?'예약 수정':'새 GPU 예약';const owner=me();$('#form-owner').textContent=owner?`${owner.display_name} (${owner.username}) · 우선 사용 시간 등록`:'우선 사용 시간 등록';$('#form-error').textContent='';$('#gpu-options').innerHTML=snapshot.gpus.map(g=>`<label><input type="checkbox" name="resources" value="${E(g.id)}" ${(r?.resources.includes(g.id)||g.id===resource)?'checked':''}>${E(g.id)}</label>`).join('');const start=new Date(Math.ceil(Date.now()/1800000)*1800000);form.elements.start.value=kstInput(r?new Date(r.start):start);form.elements.end.value=kstInput(r?new Date(r.end):new Date(start.getTime()+2*3600000));if(r)['title','project','cpu_cores','ram_gb','job_type','note'].forEach(k=>form.elements[k].value=r[k]??'');$('#detail-dialog').close();$('#reservation-dialog').showModal();}
@@ -229,7 +223,7 @@ function closeButton(){return '<button class="icon-button close-detail" aria-lab
 function showReservation(id){const r=snapshot.reservations.find(r=>r.id===id);if(!r)return;$('#detail-content').innerHTML=`<div class="dialog-head"><h2 id="detail-title">${E(r.title)}</h2>${closeButton()}</div><p class="form-intro">${E(r.project)}</p><div class="detail-block"><p>예약자<strong>${E(r.owner_name)} · ${E(r.owner_linux||'계정 매핑 없음')}</strong></p><p>GPU<strong>${E(r.resources.join(', '))}</strong></p><p>시작<strong>${date(r.start)} ${time(r.start)} KST</strong></p><p>종료<strong>${date(r.end)} ${time(r.end)} KST</strong></p><p>예상 자원<strong>${num(r.cpu_cores)} cores · ${num(r.ram_gb)} GB RAM</strong></p><p>작업 유형<strong>${E(r.job_type||'—')}</strong></p></div><p class="detail-note">${E(r.note||'메모 없음')}</p><div class="form-error" id="detail-error" role="alert"></div><div class="dialog-actions">${canManage(r)?`<button class="button danger-button" data-cancel="${E(r.id)}">예약 취소</button><button class="button primary" data-edit="${E(r.id)}">예약 수정</button>`:snapshot.mode==='live'?`<a class="button primary" href="${E(snapshot.links.booking)}" target="_blank" rel="noopener">LibreBooking에서 관리 ↗</a>`:'<button class="button close-detail">닫기</button>'}</div>`;$('#detail-dialog').showModal();}
 function showGPU(id){const g=snapshot.gpus.find(g=>g.id===id),m=g.metrics;$('#detail-content').innerHTML=`<div class="dialog-head"><h2 id="detail-title">${E(g.id)}</h2>${closeButton()}</div><p class="form-intro">${E(g.model)} · ${E(g.vram_gb)} GB · ${E(serverName(g.server))}</p>${badge(g.state)}<p class="detail-note">${E(stateNote(g.state))}</p><div class="detail-block"><p>현재 사용률<strong>${percent(m.util)}</strong></p><p>최근 10분 평균<strong>${percent(m.util_avg)}</strong></p><p>VRAM 사용량<strong>${num(m.vram_used_mib==null?null:m.vram_used_mib/1024,1)} GB</strong></p><p>온도 / 전력<strong>${num(m.temperature)}°C / ${num(m.power)} W</strong></p><p>현재 예약자<strong>${E(g.reservation?.owner_name||'없음 / 확인 필요')}</strong></p></div><h3 style="font-size:13px">실행 중인 Compute 프로세스</h3>${m.processes===null||m.processes===undefined?'<p class="detail-note">프로세스 수집 정보 없음</p>':m.processes.length?`<div class="table-scroll"><table><thead><tr><th>사용자</th><th>PID</th><th>VRAM</th></tr></thead><tbody>${m.processes.map(p=>`<tr><td>${E(p.display||p.user)}${p.display&&p.display!==p.user?`<small>${E(p.user)}</small>`:''}</td><td>${E(p.pid)}</td><td>${p.memory_mib==null?'—':num(p.memory_mib)+' MiB'}</td></tr>`).join('')}</tbody></table></div>`:'<p class="detail-note">실행 중인 프로세스 없음</p>'}${notes(['참고용 상태 · GPU 접근 제어 없음'])}<div class="dialog-actions"><button class="button primary" data-book-gpu="${E(g.id)}">이 GPU 예약하기</button></div>`;$('#detail-dialog').showModal();}
 function showAlerts(){if(!snapshot)return;const alerts=snapshot.alerts||[];$('#detail-content').innerHTML=`<div class="dialog-head"><h2 id="detail-title">워크스페이스 알림</h2>${closeButton()}</div>${notes(['현재 상태 기준 참고 알림','작업 중단·GPU 권한 변경 없음'])}${alerts.map(a=>`<div class="alert-item ${a.level==='danger'?'danger':a.level==='info'?'info':''}"><strong>${a.resource?E(a.resource)+' · ':''}${E(a.title)}</strong><p>${E(a.message)}</p></div>`).join('')||'<div class="empty">확인할 알림 없음</div>'}`;$('#detail-dialog').showModal();}
-document.addEventListener('click',async event=>{const target=event.target.closest('button,[data-reservation]');if(!target)return;if(target.classList.contains('close-dialog'))$('#reservation-dialog').close();if(target.classList.contains('close-detail')){newsOpen=null;$('#detail-dialog').close();}if(target.id==='new-reservation')openForm();if(target.id==='notification-button')showAlerts();if(target.id==='refresh'){target.disabled=true;await refresh();await loadHistory();toast('최신 상태를 확인했습니다.');}if(target.dataset.gpu)showGPU(target.dataset.gpu);if(target.dataset.reservation)showReservation(target.dataset.reservation);if(target.dataset.bookGpu)openForm(null,target.dataset.bookGpu);if(target.dataset.edit)openForm(target.dataset.edit);if(target.dataset.cancel){if(!target.dataset.confirmed){target.dataset.confirmed='yes';target.textContent='정말 취소할까요?';return;}target.disabled=true;try{await api(`/api/reservations/${encodeURIComponent(target.dataset.cancel)}`,{method:'DELETE'});$('#detail-dialog').close();await refresh();render();toast('예약을 취소했습니다.');}catch(e){$('#detail-error').textContent=e.message;target.disabled=false;}}if(target.dataset.dateShift){selectedDate=kstDate(new Date(new Date(selectedDate+'T00:00:00+09:00').getTime()+Number(target.dataset.dateShift)*86400000));render();}if(target.id==='calendar-today'){selectedDate=kstDate(new Date());render();}if(target.dataset.period){period=Number(target.dataset.period);history=null;render();loadHistory();}if(target.dataset.reportDays){reportDays=Number(target.dataset.reportDays);report=null;render();loadReport();}
+document.addEventListener('click',async event=>{const target=event.target.closest('button,[data-reservation]');if(!target)return;if(target.classList.contains('close-dialog'))$('#reservation-dialog').close();if(target.classList.contains('close-detail')){$('#detail-dialog').close();}if(target.id==='new-reservation')openForm();if(target.id==='notification-button')showAlerts();if(target.id==='refresh'){target.disabled=true;await refresh();await loadHistory();toast('최신 상태를 확인했습니다.');}if(target.dataset.gpu)showGPU(target.dataset.gpu);if(target.dataset.reservation)showReservation(target.dataset.reservation);if(target.dataset.bookGpu)openForm(null,target.dataset.bookGpu);if(target.dataset.edit)openForm(target.dataset.edit);if(target.dataset.cancel){if(!target.dataset.confirmed){target.dataset.confirmed='yes';target.textContent='정말 취소할까요?';return;}target.disabled=true;try{await api(`/api/reservations/${encodeURIComponent(target.dataset.cancel)}`,{method:'DELETE'});$('#detail-dialog').close();await refresh();render();toast('예약을 취소했습니다.');}catch(e){$('#detail-error').textContent=e.message;target.disabled=false;}}if(target.dataset.dateShift){selectedDate=kstDate(new Date(new Date(selectedDate+'T00:00:00+09:00').getTime()+Number(target.dataset.dateShift)*86400000));render();}if(target.id==='calendar-today'){selectedDate=kstDate(new Date());render();}if(target.dataset.period){period=Number(target.dataset.period);history=null;render();loadHistory();}if(target.dataset.reportDays){reportDays=Number(target.dataset.reportDays);report=null;render();loadReport();}
   if(target.dataset.claim){const [server,linux]=target.dataset.claim.split('|');target.disabled=true;
     try{if(target.dataset.mine){await api(`/api/linux-accounts?server=${encodeURIComponent(server)}&linux_username=${encodeURIComponent(linux)}`,{method:'DELETE'});toast('연결을 해제했습니다.');}
       else{await api('/api/linux-accounts',{method:'POST',body:JSON.stringify({server,linux_username:linux})});toast(`${linux} 계정을 연결했습니다.`);}
@@ -240,26 +234,12 @@ document.addEventListener('click',async event=>{const target=event.target.closes
     target.disabled=true;
     try{await api(`/api/members?username=${encodeURIComponent(name)}`,{method:'DELETE'});toast(`${name} 계정을 삭제했습니다.`);await loadAccounts();render();}
     catch(e){toast(e.message);target.disabled=false;}}
-  if(target.dataset.newsRegion){newsRegion=target.dataset.newsRegion;render();}
-  if(target.dataset.news){const [ci,ii]=target.dataset.news.split('|').map(Number);showNews(ci,ii);}
-  if(target.dataset.newsStep&&newsOpen){showNews(newsOpen.ci,newsOpen.ii+Number(target.dataset.newsStep));}});
-document.addEventListener('error',event=>{const img=event.target;if(!(img instanceof HTMLImageElement)||!img.closest('.news-card,.news-view'))return;
-  const mark=document.createElement('span');mark.className='news-thumb';mark.textContent='📰';img.replaceWith(mark);},true);
-// 뉴스 카드 줄을 마우스로 끌어서 넘깁니다.
-document.addEventListener('pointerdown',event=>{const track=event.target.closest('[data-track]');if(!track||event.button!==0)return;
-  const startX=event.clientX,startLeft=track.scrollLeft;let moved=false;
-  const move=e=>{const dx=e.clientX-startX;if(Math.abs(dx)>4){moved=true;track.classList.add('dragging');}track.scrollLeft=startLeft-dx;};
-  const up=e=>{document.removeEventListener('pointermove',move);document.removeEventListener('pointerup',up);track.classList.remove('dragging');
-    if(moved){e.preventDefault();const block=ev=>{ev.stopPropagation();ev.preventDefault();};track.addEventListener('click',block,{capture:true,once:true});setTimeout(()=>track.removeEventListener('click',block,true),0);}};
-  document.addEventListener('pointermove',move);document.addEventListener('pointerup',up);});
-document.addEventListener('keydown',event=>{if(!newsOpen||!$('#detail-dialog').open)return;
-  if(event.key==='ArrowRight'){event.preventDefault();showNews(newsOpen.ci,newsOpen.ii+1);}
-  if(event.key==='ArrowLeft'){event.preventDefault();showNews(newsOpen.ci,newsOpen.ii-1);}});
+});
 document.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.target.matches('.reservation-row[data-reservation]')){event.preventDefault();showReservation(event.target.dataset.reservation);}});
 document.addEventListener('change',e=>{if(e.target.id==='server-filter'){serverFilter=e.target.value;$('#server-list').innerHTML=serverCards();}if(e.target.id==='state-filter'){stateFilter=e.target.value;$('#server-list').innerHTML=serverCards();}if(e.target.id==='calendar-date'&&e.target.value){selectedDate=e.target.value;render();}});
 document.addEventListener('input',e=>{if(e.target.id==='gpu-search'){query=e.target.value;$('#server-list').innerHTML=serverCards();}});
 $('#reservation-form').addEventListener('submit',async e=>{e.preventDefault();const form=e.target,data=Object.fromEntries(new FormData(form)),id=data.id;delete data.id;data.resources=new FormData(form).getAll('resources');if(!data.resources.length){$('#form-error').textContent='GPU를 하나 이상 선택하세요.';return;}data.start=new Date(data.start+':00+09:00').toISOString();data.end=new Date(data.end+':00+09:00').toISOString();data.cpu_cores=Number(data.cpu_cores);data.ram_gb=Number(data.ram_gb);const button=$('button[type=submit]',form);button.disabled=true;$('#form-error').textContent='';try{await api(`/api/reservations${id?'/'+encodeURIComponent(id):''}`,{method:id?'PUT':'POST',body:JSON.stringify(data)});$('#reservation-dialog').close();await refresh();render();toast(id?'예약을 수정했습니다.':'새 예약이 등록되었습니다.');}catch(error){$('#form-error').textContent=error.message;}finally{button.disabled=false;}});
-function loadForPage(){if(page==='monitoring')loadHistory();if(page==='reports'&&!report)loadReport();if(page==='storage'&&!storage)loadStorage();if(page==='accounts')loadAccounts();if(page==='news'&&!news)loadNews();}
+function loadForPage(){if(page==='monitoring')loadHistory();if(page==='reports'&&!report)loadReport();if(page==='storage'&&!storage)loadStorage();if(page==='accounts')loadAccounts();}
 window.addEventListener('hashchange',()=>{if(!snapshot)return;render();loadForPage();});
 function authed(){return !session||!session.requires_login||session.authenticated;}
 function signedOut(){session={...session,authenticated:false,user:null,first_account:false};snapshot=null;history=report=statistics=null;$('#auth-title').textContent='iGDSL GPU 예약';$('#auth-subtitle').textContent='GPU 예약 · 실시간 사용 현황';setAuthTab('login');showAuth();}
