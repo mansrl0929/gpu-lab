@@ -145,7 +145,11 @@ class Prometheus:
         """Per-disk capacity and per-user folder sizes, grouped by server."""
         queries = {'total': 'lab_storage_total_bytes', 'used': 'lab_storage_used_bytes',
                    'free': 'lab_storage_free_bytes', 'user': 'lab_storage_user_bytes',
-                   'ok': 'lab_storage_collector_success', 'at': 'lab_storage_collector_timestamp_seconds'}
+                   'ok': 'lab_storage_collector_success', 'at': 'lab_storage_collector_timestamp_seconds',
+                   # 시스템 디스크(/)는 node_exporter가 늘 보내므로 서버 설정 없이 바로 보여줍니다.
+                   'root_size': 'node_filesystem_size_bytes{mountpoint="/"}',
+                   'root_free': 'node_filesystem_free_bytes{mountpoint="/"}',
+                   'root_avail': 'node_filesystem_avail_bytes{mountpoint="/"}'}
         async with httpx.AsyncClient(timeout=12) as client:
             results = await asyncio.gather(*(self.query(client, q) for q in queries.values()))
         series = dict(zip(queries, results))
@@ -171,6 +175,20 @@ class Prometheus:
                                 key=lambda item: -item['bytes'])
                 disks.append({'mount': mount, 'total': number(row), 'used': used, 'free': free, 'users': people,
                               'kind': row['metric'].get('kind', 'local'), 'source': row['metric'].get('source', '')})
+            root = next(iter(rows('root_size', sid)), None)
+            if root:
+                device = root['metric'].get('device', '')
+                same = [disk for disk in disks if disk['source'] == device]
+                for disk in same:
+                    disk['system'] = True
+                size = number(root)
+                free = next((number(r) for r in rows('root_free', sid)), None)
+                avail = next((number(r) for r in rows('root_avail', sid)), None)
+                if not same and size is not None and free is not None:
+                    # 사람별 폴더는 재지 않고 용량만 보여줍니다. used는 df와 같은 방식(전체-빈 블록)입니다.
+                    disks.insert(0, {'mount': '/', 'total': size, 'used': size-free,
+                                     'free': avail if avail is not None else free, 'users': [],
+                                     'kind': 'local', 'source': device, 'system': True})
             stamp = next((number(r) for r in rows('at', sid)), None)
             ok = next((number(r) for r in rows('ok', sid)), None)
             servers.append({**server, 'disks': disks, 'measured_at': stamp,

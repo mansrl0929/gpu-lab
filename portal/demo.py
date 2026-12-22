@@ -80,6 +80,9 @@ def demo_storage(mapping):
             used = sum(row['bytes'] for row in users) + round(terabyte*.04)
             disks.append({'mount': f'/mnt/ssd{disk_index+1}', 'total': terabyte, 'used': used,
                           'free': terabyte-used, 'users': users})
+        system = 1024**4
+        disks.insert(0, {'mount': '/', 'total': system, 'used': round(system*(.62+.3*index)), 'free': round(system*(.38-.3*index)),
+                         'users': [], 'system': True})
         servers.append({**server, 'disks': disks, 'measured_at': now().timestamp(), 'collector_ok': True})
     return servers
 

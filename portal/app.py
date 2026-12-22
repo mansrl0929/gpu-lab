@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import mimetypes
 import os
@@ -409,6 +410,14 @@ def create_app(mode=None, db_path=None, mapping=None):
             return source.rsplit('/', 1)[-1] or disk['mount']
         return disk['mount']
 
+    def nas_folders():
+        path = Path(os.getenv('PORTAL_NAS_FOLDERS', str(ROOT/'data/nas_folders.json')))
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+            return data if isinstance(data.get('folders'), list) else None
+        except (OSError, ValueError, AttributeError):
+            return None
+
     @app.get('/api/storage')
     async def storage():
         links = account_links()
@@ -423,7 +432,8 @@ def create_app(mode=None, db_path=None, mapping=None):
             return {'servers':servers,'mode':mode,
                     'shared':[{'mount':'/mnt/nas','name':'iGDSL-NAS','kind':'network',
                                'total':47*1024**4,'used':round(26.2*1024**4),'free':round(20.8*1024**4),
-                               'users':[],'servers':[s['name'] for s in mapping['servers']]}]}
+                               'users':[],'servers':[s['name'] for s in mapping['servers']],'folders_at':now().timestamp(),
+                               'folders':[{'name':n,'bytes':round(t*1024**4)} for n,t in (('RS_DATA',18.4),('Lab_members',6.1),('참고자료',.9),('발표자료',.4))]}]}
         monitoring_required()
         try:
             servers = await prom.storage()
@@ -436,10 +446,15 @@ def create_app(mode=None, db_path=None, mapping=None):
             known = {}
         names = {entry['mount']: entry for entry in mapping.get('shared_storage', [])}
         shared = {}
+        disconnected = {}
         for server in servers:
             people = known.get(server['id'])
             local = []
             for disk in server['disks']:
+                if disk['mount'] in names and disk.get('kind') != 'network':
+                    # NAS 자리에 마운트가 풀려 서버 자체 디스크가 잡힌 경우: 숫자 대신 '연결 끊김'으로 보여줍니다.
+                    disconnected.setdefault(disk['mount'], []).append(server['name'])
+                    continue
                 if disk.get('kind') == 'network':
                     # 공유 스토리지는 서버별 디스크가 아니라 아래에 따로 묶어 보여줍니다.
                     entry = shared.setdefault(disk['mount'], {**disk, 'servers': [],
@@ -461,6 +476,26 @@ def create_app(mode=None, db_path=None, mapping=None):
                     row['admin'] = row['user'] in admin_accounts
                 local.append(disk)
             server['disks'] = local
+        for mount, where in disconnected.items():
+            entry = shared.setdefault(mount, {'mount': mount, 'name': names[mount].get('name') or mount,
+                                              'kind': 'network', 'total': None, 'used': None, 'free': None,
+                                              'users': [], 'servers': []})
+            entry['disconnected'] = where
+        folders = nas_folders()
+        if folders:
+            # 폴더별 크기는 Aurora에서 밤마다 재는 스냅숏입니다(scripts/nas_folders.py).
+            entry = next((e for e in shared.values() if share_name(e) == share_name(folders)), None) \
+                or next(iter(shared.values()), None)
+            if entry is None:
+                entry = shared.setdefault(folders['mount'], {'mount': folders['mount'], 'kind': 'network',
+                                                             'name': share_name(folders), 'users': [], 'servers': []})
+            entry['folders'] = folders['folders']
+            entry['folders_at'] = folders.get('measured_at')
+            entry['servers'] = entry.get('servers') or []
+            if folders.get('server') and folders['server'] not in entry['servers']:
+                entry['servers'].append(folders['server'])
+            if entry.get('total') is None:
+                entry.update({key: folders.get(key) for key in ('total', 'used', 'free', 'source')})
         return {'servers':servers,'shared':list(shared.values()),'mode':mode}
 
     @app.delete('/api/members',status_code=204)

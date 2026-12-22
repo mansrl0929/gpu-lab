@@ -288,6 +288,27 @@ def test_collector_publishes_dcgm_metric_names(monkeypatch):
     assert 'DCGM_FI_DEV_POWER_USAGE{gpu="0"} 278.55' in lines
     assert not any(line.startswith('DCGM_FI_DEV_POWER_USAGE{gpu="1"}') for line in lines)
 
+def test_storage_collector_keeps_total_when_du_reports_vanished_files(monkeypatch,tmp_path):
+    import importlib.util, pathlib, subprocess, types
+    path = pathlib.Path(__file__).resolve().parent.parent/'gpu-server'/'storage_collector.py'
+    spec = importlib.util.spec_from_file_location('storage_collector',path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # A running job deletes a temp file while du walks the folder: du prints the total, exits 1.
+    done = lambda code,out: types.SimpleNamespace(returncode=code,stdout=out,stderr='du: cannot access')
+    monkeypatch.setattr(subprocess,'run',lambda *a,**k: done(1,'901234567890\t/mnt/ssd2/chaeeun\n'))
+    assert module.folder_bytes('/mnt/ssd2/chaeeun') == 901234567890
+    monkeypatch.setattr(subprocess,'run',lambda *a,**k: done(1,''))
+    assert module.folder_bytes('/mnt/ssd2/gone') is None
+    # Folders whose name is not a login account (boram is marob's) are still published by name;
+    # the portal maps them to people.
+    for name in ('boram','chaeeun'):
+        (tmp_path/name).mkdir()
+    monkeypatch.setattr(subprocess,'run',lambda command,**k: done(0,f'7\t{command[-1]}\n'))
+    lines = module.collect([tmp_path])
+    assert any('user="boram"} 7' in line for line in lines)
+    assert any('user="chaeeun"} 7' in line for line in lines)
+
 def gpu(state,**changes):
     return {'id':'AURORA-GPU0','server':'igdsl-aurora','state':state,'metrics':metric(),'reservation':None,**changes}
 
@@ -454,3 +475,51 @@ def test_storage_folder_owned_by_a_differently_named_account(tmp_path,monkeypatc
         assert c.post('/api/linux-accounts',json={'server':'igdsl-aurora','linux_username':'marob'}).status_code==204
         rows=c.get('/api/storage').json()['servers'][0]['disks'][0]['users']
     assert [(r['user'],r['bytes'],r['display'],r['claimed']) for r in rows]==[('marob',105,'김보람',True),('other',7,'other',False)]
+
+def test_storage_adds_system_disk_from_node_exporter():
+    mapping={'servers':[{'id':'aurora','name':'A'},{'id':'polaris','name':'P'}],'resources':[]}
+    prom=Prometheus('http://prometheus:9090',mapping)
+    def series(server,value=None,**labels):
+        return {'metric':{'server':server,**labels},'value':[0,str(value)]}
+    results={'lab_storage_total_bytes':[series('aurora',2000,mount='/mnt/ssd1',source='/dev/b'),
+                                        series('polaris',4000,mount='/home',source='/dev/root2')],
+             'node_filesystem_size_bytes{mountpoint="/"}':[series('aurora',1000,device='/dev/root1'),series('polaris',4000,device='/dev/root2')],
+             'node_filesystem_free_bytes{mountpoint="/"}':[series('aurora',60,device='/dev/root1'),series('polaris',900,device='/dev/root2')],
+             'node_filesystem_avail_bytes{mountpoint="/"}':[series('aurora',10,device='/dev/root1'),series('polaris',800,device='/dev/root2')]}
+    async def query(client,expression,**params):
+        return results.get(expression,[])
+    prom.query=query
+    aurora,polaris=asyncio.run(prom.storage())
+    # Aurora: / is its own device, so it is added first with df-style used and avail as free.
+    assert [(d['mount'],d.get('system',False)) for d in aurora['disks']]==[('/',True),('/mnt/ssd1',False)]
+    assert (aurora['disks'][0]['used'],aurora['disks'][0]['free'])==(940,10)
+    # Polaris: /home already is the system disk, so it is tagged instead of added twice.
+    assert [(d['mount'],d.get('system',False)) for d in polaris['disks']]==[('/home',True)]
+
+def test_storage_shows_nas_disconnected_and_folder_snapshot(tmp_path,monkeypatch):
+    import json, yaml
+    from pathlib import Path
+    monkeypatch.setenv('PORTAL_SIGNUP_CODE','LAB-CODE')
+    monkeypatch.setenv('PROMETHEUS_URL','http://prometheus:9090')
+    snapshot=tmp_path/'nas_folders.json'
+    snapshot.write_text(json.dumps({'mount':'/mnt/nas-jdh','source':'//10.174.52.133/iGDSL_Shared','server':'iGDSL-Aurora',
+        'measured_at':1797900000,'total':50,'used':40,'free':10,'folders':[{'name':'RS_DATA','bytes':30},{'name':'SW','bytes':1}]}),encoding='utf-8')
+    monkeypatch.setenv('PORTAL_NAS_FOLDERS',str(snapshot))
+    mapping=yaml.safe_load((Path(__file__).resolve().parent.parent/'config/resources.yml').read_text(encoding='utf-8'))
+    app=create_app('standalone',tmp_path/'portal.sqlite3',mapping)
+    async def storage():
+        # Polaris lost its NAS mount: /mnt/nas is now a plain folder on its own disk.
+        return [{'id':'igdsl-aurora','name':'iGDSL-Aurora','disks':[]},
+                {'id':'igdsl-polaris','name':'iGDSL-Polaris','disks':[
+                    {'mount':'/mnt/nas','total':4000,'used':2500,'free':1500,'kind':'local','source':'/dev/nvme1n1p2','users':[]}]}]
+    async def accounts():
+        return {}
+    app.state.prom.storage,app.state.prom.accounts=storage,accounts
+    with TestClient(app) as c:
+        assert signup(c).status_code==201
+        body=c.get('/api/storage').json()
+    assert body['servers'][1]['disks']==[]
+    [nas]=body['shared']
+    assert nas['name']=='iGDSL-NAS' and nas['disconnected']==['iGDSL-Polaris']
+    assert (nas['total'],nas['used'],nas['servers'])==(50,40,['iGDSL-Aurora'])
+    assert [f['name'] for f in nas['folders']]==['RS_DATA','SW']

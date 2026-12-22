@@ -134,14 +134,27 @@ function storagePage() {
     return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(server.name)}</h2><span class="meta">${disks.length}개 디스크${server.measured_at?' · '+time(server.measured_at*1000)+' 측정':''}</span></div>
     ${disks.map(disk=>{const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
       const people=(disk.users||[]).filter(u=>u.bytes>0&&!u.system);const sum=people.reduce((a,u)=>a+u.bytes,0);
-      return `<div class="disk"><div class="disk-head"><strong>${E(disk.mount)}</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
-      <div class="stack">${people.map(u=>`<i style="width:${total?u.bytes/total*100:0}%;background:${colorOf(u)}" title="${E(u.display)} ${bytes(u.bytes)}"></i>`).join('')}<i class="rest" style="width:${total?Math.max(0,(used-sum))/total*100:0}%"></i></div>
-      ${people.length?`<div class="legend-rows">${people.map(u=>`<span><i style="background:${colorOf(u)}"></i>${E(u.display)}${u.claimed||u.admin?'':' <small>미연결</small>'}<b>${bytes(u.bytes)}</b></span>`).join('')}</div>`:'<p class="form-intro">사용자 폴더 없음</p>'}</div>`;}).join('')}</section>`;}).join('')+
-    shared.map(disk=>{const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
-    return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(disk.name)} <small>공유 저장소 · ${E(disk.mount)}</small></h2><span class="meta">${(disk.servers||[]).join(', ')}에서 연결</span></div>
-    <div class="disk-head"><strong class="plain">전체 용량</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
-    <div class="stack"><i style="width:${pct}%;background:#7c8698"></i></div>
-    ${notes(['네트워크 공유 · 폴더별 사용량 미측정'])}</section>`;}).join('');
+      const free=total-used;
+      return `<div class="disk"><div class="disk-head"><strong>${E(disk.mount)}${disk.system?' <small class="disk-tag">시스템</small>':''}</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
+      <div class="stack">${people.map(u=>`<i style="width:${total?u.bytes/total*100:0}%;background:${colorOf(u)}" title="${E(u.display)} ${bytes(u.bytes)}"></i>`).join('')}<i class="rest${!people.length&&pct>=85?' hot':''}" style="width:${total?Math.max(0,(used-sum))/total*100:0}%"></i></div>
+      ${people.length?`<div class="legend-rows">${people.map(u=>`<span><i style="background:${colorOf(u)}"></i>${E(u.display)}${u.claimed||u.admin?'':' <small>미연결</small>'}<b>${bytes(u.bytes)}</b></span>`).join('')}</div>`
+        :disk.system?notes([`OS·프로그램·홈 폴더 · 사람별 미측정`,`남은 공간 ${bytes(free)}${pct>=90?' · 부족, 큰 파일은 데이터 디스크로':''}`])
+        :'<p class="form-intro">사용자 폴더 없음</p>'}</div>`;}).join('')}</section>`;}).join('')+
+    shared.map(sharedPanel).join('');
+}
+function sharedPanel(disk) {
+  const used=disk.used||0,total=disk.total||0,pct=total?used/total*100:0;
+  const folders=(disk.folders||[]).filter(f=>f.bytes>0).sort((a,b)=>b.bytes-a.bytes),max=folders.length?folders[0].bytes:1;
+  const measured=folders.reduce((a,f)=>a+f.bytes,0),at=disk.folders_at?kst(disk.folders_at):null;
+  const where=(disk.servers||[]).length?`${disk.servers.join(', ')}에서 연결`:'';
+  const items=[...(disk.disconnected||[]).map(name=>`<b class="warn">${E(name)} 연결 끊김</b> · 서버에서 재마운트 필요`),
+    ...(at?[`폴더별 크기 · ${at.m}/${at.d} ${String(at.h).padStart(2,'0')}:${String(at.min).padStart(2,'0')} 측정 · 매일 밤 갱신`]:['폴더별 사용량 미측정']),
+    ...(folders.length&&used>measured*1.01?[`휴지통 등 권한 밖 ${bytes(used-measured)}`]:[])];
+  return `<section class="panel" style="margin-bottom:20px"><div class="section-head"><h2>${E(disk.name)} <small>공유 저장소</small></h2><span class="meta">${E(where)}</span></div>
+    ${total?`<div class="disk-head"><strong class="plain">전체 용량</strong><span>${bytes(used)} / ${bytes(total)} 사용 <b class="${pct>=85?'hot':''}">${pct.toFixed(0)}%</b></span></div>
+    <div class="stack"><i style="width:${pct}%;background:#7c8698"></i></div>`:''}
+    ${folders.length?`<div class="folder-rows">${folders.map(f=>`<div><span title="${E(f.name)}">${E(f.name)}</span><i><b style="width:${Math.max(.5,f.bytes/max*100)}%"></b></i><strong>${bytes(f.bytes)}</strong></div>`).join('')}</div>`:''}
+    ${notes(items)}</section>`;
 }
 function accountsPage() {
   const me=me_();
