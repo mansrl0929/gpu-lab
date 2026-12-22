@@ -6,7 +6,6 @@ Paths come from /etc/gpu-lab/storage.conf (one mount point per line) or argv.
 """
 import argparse
 import os
-import pwd
 import shutil
 import subprocess
 import tempfile
@@ -31,20 +30,18 @@ def mounts(arguments):
 
 
 def folder_bytes(path):
-    """du is far faster than walking the tree in Python on a multi-terabyte disk."""
+    """du is far faster than walking the tree in Python on a multi-terabyte disk.
+
+    du still prints the total when a file vanishes mid-scan or one subfolder is unreadable,
+    but exits 1. A running job that writes and deletes files would then hide the whole folder,
+    so the printed total is kept and only a missing total counts as a failure.
+    """
     result = subprocess.run(['du', '-sb', '--one-file-system', str(path)],
                             capture_output=True, text=True, timeout=900)
-    if result.returncode != 0 or not result.stdout.strip():
+    try:
+        return int(result.stdout.strip().splitlines()[-1].split('\t', 1)[0])
+    except (IndexError, ValueError):
         return None
-    return int(result.stdout.split('\t', 1)[0])
-
-
-SYSTEM_LABEL = '(system)'
-
-
-def login_accounts():
-    return {entry.pw_name for entry in pwd.getpwall()
-            if 1000 <= entry.pw_uid < 65534 and not entry.pw_shell.endswith(('nologin', 'false'))}
 
 
 NETWORK_FILESYSTEMS = {'cifs', 'smb3', 'smbfs', 'nfs', 'nfs4', 'fuse.sshfs'}
@@ -87,21 +84,14 @@ def collect(paths):
                   f'lab_storage_free_bytes{{{label}}} {usage.free}']
         if network:
             continue
-        people = login_accounts()
-        other = 0
+        # 폴더마다 이름 그대로 내보냅니다. 누구 폴더인지는 포털이 계정 목록과
+        # folder_owners(예: boram → marob)로 정하고, 윈도우 잔여 폴더는 포털에서 빠집니다.
         for entry in sorted(os.scandir(mount), key=lambda e: e.name):
             if not entry.is_dir(follow_symlinks=False) or entry.name in SKIP:
                 continue
             size = folder_bytes(entry.path)
-            if size is None:
-                continue
-            if entry.name in people:
+            if size is not None:
                 lines.append(f'lab_storage_user_bytes{{{label},user="{quote(entry.name)}"}} {size}')
-            else:
-                # 윈도우 잔여 폴더나 시스템 디렉터리는 한 줄로 묶습니다.
-                other += size
-        if other:
-            lines.append(f'lab_storage_user_bytes{{{label},user="{SYSTEM_LABEL}"}} {other}')
     return lines
 
 
